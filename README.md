@@ -14,6 +14,12 @@ Built for **PCBCupid Hardware Hackathon 4.0, Problem Statement 08: Automatic She
 |---|---|
 | ![PCB 3D view](PCB/3D.png) | ![PCB layout](PCB/PCB%20Design.png) |
 
+## Target users
+
+- **Small fabrication shops and makerspaces** that load sheets onto a laser cutter or CNC router by hand and lose material to misplaced stock.
+- **Students and hobbyists** with low-cost machines that have no vision system or touch probe.
+- **Prototyping labs** that need a quick check of sheet thickness and material before a job starts.
+
 ## Problem Statement 08
 
 In laser cutting, CNC routing and other sheet-processing machines, the raw sheet is usually placed on the bed by hand. When it is shifted, rotated, uneven, or a different thickness than expected, the parts come out the wrong size, material is wasted and the machine runs with the wrong settings.
@@ -67,6 +73,8 @@ The full method is in [Sheet alignment and measurement](docs/alignment.md).
 | [`3D MODEL/3D printed parts.stl`](3D%20MODEL) | 3D-printed parts |
 | [`3D MODEL/Laser cutted parts.dxf`](3D%20MODEL) | Laser-cut acrylic profiles, in mm |
 | [`firmware/GlyphC3_ArmIK/`](firmware/GlyphC3_ArmIK) | Arduino sketch: inverse kinematics, motion, Wi-Fi control page and calibration |
+| [`photos/`](photos) | Project photos, including the team photo |
+| [`firmgen/`](firmgen) | FirmGen task-list screenshots and exported chat |
 | [`docs/`](docs) | Detailed documentation |
 
 ## Documentation
@@ -106,6 +114,55 @@ The full method is in [Sheet alignment and measurement](docs/alignment.md).
 | Sensing | LM393 IR module (digital + analogue), limit switch |
 | Control | Wi-Fi web page, HTTP API and USB serial commands |
 | Fabrication | Laser-cut acrylic and 3D-printed PLA |
+
+## Demo video
+
+<!-- TODO: replace with the 1-2 min demo video link -->
+[Watch the demo video](ADD_VIDEO_LINK_HERE)
+
+## Project photos
+
+<!-- TODO: add 4-6 photos to photos/ (including the team group photo) and embed them here -->
+| | |
+|---|---|
+| ![Prototype](photos/prototype-front.jpg) | ![Assembled PCB](photos/pcb-assembled.jpg) |
+| ![Build progress](photos/build-progress.jpg) | ![Testing](photos/testing.jpg) |
+| ![Prototype, top view](photos/prototype-top.jpg) | ![Team](photos/team.jpg) |
+
+## Team
+
+<!-- TODO: team name and members -->
+
+## CAD and PCB links
+
+| Item | Link |
+|---|---|
+| CAD assembly (`.STEP`) | [`3D MODEL/cranker.step`](3D%20MODEL/cranker.step) |
+| 3D-printed parts (`.STL`) | [`3D MODEL/3D printed parts.stl`](3D%20MODEL/3D%20printed%20parts.stl) |
+| Laser-cut parts (`.DXF`) | [`3D MODEL/Laser cutted parts.dxf`](3D%20MODEL/Laser%20cutted%20parts.dxf) |
+| PCB source (KiCad 10) | [`PCB/PCB Design/`](PCB/PCB%20Design) |
+| PCB Gerbers | [`PCB/PCB Design/Gerbers/`](PCB/PCB%20Design/Gerbers) |
+| Schematic image | [`PCB/Schematic.png`](PCB/Schematic.png) |
+| Wiring and pinout | [Hardware and PCB](docs/hardware.md#glyph-c3-pin-usage) |
+| Bill of materials | [Hardware and PCB, bill of materials](docs/hardware.md#bill-of-materials) |
+
+## FirmGen (CraftifAI)
+
+The firmware was built with FirmGen. Its generated plan and iteration history:
+
+<!-- TODO: add screenshots to firmgen/ and update the file names -->
+![FirmGen task list 1](firmgen/task-list-1.png)
+![FirmGen task list 2](firmgen/task-list-2.png)
+
+The exported chat is in [`firmgen/`](firmgen).
+
+## Current limitations
+
+- **Hobby servos, open loop.** The MG995 and MG90S servos give no position feedback, so accuracy depends on calibration and on backlash in the linkage.
+- **IR sensing depends on the surface.** Reflectivity changes with material, colour and finish, so thickness and material identification need a reference reading for each stock material. Very dark or glossy sheets give weaker readings.
+- **Limited reach.** The five-bar linkage works only inside its [motion limits](docs/mechanical.md#motion-limits), and the gripper opens from 40 to 128 mm, so very large sheets cannot be moved.
+- **Thickness resolution.** Thickness comes from stepping the Z rack through known heights, so its resolution is limited by the step size and the IR response.
+- **Prototype security.** The control page uses a default Wi-Fi access-point password. Change it before using the board anywhere shared.
 
 ## License
 
