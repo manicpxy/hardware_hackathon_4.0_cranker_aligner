@@ -169,6 +169,36 @@ Copy these lines into a spreadsheet or script to find the sheet edges. The IR re
 | `GOTO n` | Move to point n |
 | `POINTS` | List the stored points |
 
+## Gamepad control
+
+[`tools/gamepad_arm.py`](../tools/gamepad_arm.py) drives every joint by hand from a USB gamepad (any XInput / Xbox-compatible pad) through the board's USB serial port. Hold a control to move a joint, release it to stop.
+
+| Control | Header | Joint |
+|---|---|---|
+| D-pad right / left | S1 | Gripper claw |
+| D-pad up / down | S2 | Probe |
+| Y / A | S3 | Shoulder |
+| B / X | S4 | Shoulder |
+| RT / LT | S5 | Claw rotation |
+| BACK | all | Stop and go limp |
+
+```powershell
+python -m pip install pyserial
+python tools\gamepad_arm.py
+```
+
+Close the Arduino Serial Monitor first, since only one program can hold the port. The script finds the Glyph-C3 by its USB ID, or takes `--port COMx`.
+
+| Behaviour | Detail |
+|---|---|
+| Slow, even motion | 5 °/s by default (`--speed`), sent as 0.5° `S n deg` steps. The board's servo speed is set to match while the script runs and restored on exit |
+| Starts where the arm is | At launch it reads `STATUS` (or `WHERE`) and continues from each powered servo's current angle. Nothing moves until a control is pressed |
+| Start pose | Servos that are still limp power up directly at the start pose, S1 10°, S2 36°, S3 89°, S4 90°, S5 90° (`START_ANGLES` in the script) |
+| Angle limits | Never below 5°; shoulders held to 45–135°. Change one with `--range n lo hi` |
+| Board checks stay active | Every step is an ordinary command, so the firmware's own limits apply. A refused step pauses that control until it is released |
+
+`--dry-run` prints the commands without a board, which is useful for checking the controller.
+
 ## Calibration
 
 Each servo has its own line in `SERVO_TABLE` at the top of the sketch:
