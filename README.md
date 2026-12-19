@@ -73,7 +73,7 @@ The full method is in [Sheet alignment and measurement](docs/alignment.md).
 | [`3D MODEL/3D printed parts.stl`](3D%20MODEL) | 3D-printed parts |
 | [`3D MODEL/Laser cutted parts.dxf`](3D%20MODEL) | Laser-cut acrylic profiles, in mm |
 | [`firmware/GlyphC3_ArmIK/`](firmware/GlyphC3_ArmIK) | Arduino sketch: inverse kinematics, motion, Wi-Fi control page and calibration |
-| [`photos/`](photos) | Project photos, including the team photo |
+| [`photos/`](photos) | Project photos |
 | [`firmgen/`](firmgen) | FirmGen task-list screenshots and exported chat |
 | [`docs/`](docs) | Detailed documentation |
 
@@ -122,16 +122,19 @@ The full method is in [Sheet alignment and measurement](docs/alignment.md).
 
 ## Project photos
 
-<!-- TODO: add 4-6 photos to photos/ (including the team group photo) and embed them here -->
 | | |
 |---|---|
-| ![Prototype](photos/prototype-front.jpg) | ![Assembled PCB](photos/pcb-assembled.jpg) |
-| ![Build progress](photos/build-progress.jpg) | ![Testing](photos/testing.jpg) |
-| ![Prototype, top view](photos/prototype-top.jpg) | ![Team](photos/team.jpg) |
+| ![Prototype, front view](photos/prototype-front.webp) | ![Prototype, top view](photos/prototype-top.webp) |
+| ![Crank linkage and servos during assembly](photos/build-progress-1.webp) | ![Gripper beam and Z rack](photos/build-progress-2.webp) |
+| ![Top view of the gripper beam and servo base](photos/build-progress-3.webp) | |
 
-## Team
+<!-- TODO: add the team group photo as photos/team.webp and embed it here -->
 
-<!-- TODO: team name and members -->
+## Team BAP5
+
+- Puja Ghosh
+- Muhammed Aadheel
+- Deeptesh Roy
 
 ## CAD and PCB links
 
