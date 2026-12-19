@@ -46,6 +46,12 @@ It must use physical probing, displacement measurement, proximity sensing or oth
 | Verify material consistency | The IR reflectivity at a fixed height identifies the material (metal, acrylic, wood/MDF) against a reference table. Reflectivity and thickness sampled at several points show any variation across the sheet |
 | Automatic alignment (beyond detection) | The turret turns the self-centring gripper to θ, the gripper takes hold of the sheet, and the arm rotates and slides it back onto the datum |
 
+### Alignment algorithm
+
+![Alignment algorithm in simulation: the five-bar arm probes points along each sheet edge, fits the edges, and measures the sheet's offset and skew from the datum (shown 2.5× speed)](images/alignment-algorithm.gif)
+
+The arm drives the probe to points along each edge of the sheet (orange markers). Straight lines fitted through those points give the sheet's true outline (dashed), its skew angle and the offset of its centre from the datum, 4.02 mm in this run. That correction is then applied to bring the sheet back into place.
+
 The full method is in [Sheet alignment and measurement](docs/alignment.md).
 
 ## What it does
