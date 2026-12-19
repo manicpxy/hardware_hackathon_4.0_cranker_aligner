@@ -79,7 +79,7 @@ The full method is in [Sheet alignment and measurement](docs/alignment.md).
 | [`3D MODEL/3D printed parts.stl`](3D%20MODEL) | 3D-printed parts |
 | [`3D MODEL/Laser cutted parts.dxf`](3D%20MODEL) | Laser-cut acrylic profiles, in mm |
 | [`firmware/GlyphC3_ArmIK/`](firmware/GlyphC3_ArmIK) | Arduino sketch: inverse kinematics, motion, Wi-Fi control page and calibration |
-| [`tools/gamepad_arm.py`](tools/gamepad_arm.py) | Gamepad control of all five joints over USB serial ([guide](docs/firmware.md#gamepad-control)) |
+| [`tools/gamepad_arm.py`](tools/gamepad_arm.py) | Gamepad control of all five joints over USB serial, with a live IR sensor graph ([guide](docs/firmware.md#gamepad-control)) |
 | [`photos/`](photos) | Project photos |
 | [`firmgen/`](firmgen) | FirmGen task-list screenshots and exported chat |
 | [`docs/`](docs) | Detailed documentation |

@@ -1,21 +1,27 @@
 """Drive all five arm servos from an Xbox-style gamepad (EvoFox shows up as one).
 
-Hold to move, release to stop. Every servo moves at 5 deg/s (--speed).
+Hold to move, release to stop. The probe moves at 10 deg/s, everything else
+at 5 deg/s (--speed, --probe-speed).
 
     Left side of the pad
       D-pad up / down      S2  probe
       D-pad right / left   S1  gripper claw
-    Right side of the pad
-      Y / A                S3  shoulder
-      B / X                S4  shoulder
+    Right side of the pad (both shoulders, S3 and S4, together)
+      Y / X                both up / both down (same direction)
+      A / B                S3 up + S4 down / S3 down + S4 up (opposite directions)
     Triggers
       RT / LT              S5  claw rotation
     START                  arm firmware only: power all five, one at a time
     BACK                   stop / all servos limp
 
+A window shows a live graph of the IR sensor (analog mV and digital output),
+streamed over the same serial link with the firmware's PLOT command. Close the
+window or press Ctrl+C to quit. --no-graph runs without it.
+
 Start angles: S1 10, S2 36, S3 89, S4 90, S5 90. If the board reports where its
 powered servos are, those values are used instead, so the first step is tiny.
-Nothing moves until you press a control, and every step is 0.5 deg.
+Nothing moves until you press a control. A shoulder button only moves if both
+shoulders can take the step, so the pair never drifts apart at a limit.
 
 Works with GlyphC3_ServoTest ("S n deg", "STATUS") and GlyphC3_ArmIK ("S n deg",
 "WHERE"). Close the Arduino Serial Monitor first: only one program can use the port.
@@ -26,9 +32,11 @@ Works with GlyphC3_ServoTest ("S n deg", "STATUS") and GlyphC3_ArmIK ("S n deg",
 """
 
 import argparse
+import collections
 import ctypes
 import re
 import sys
+import threading
 import time
 
 try:
@@ -50,13 +58,15 @@ BTN_A, BTN_B, BTN_X, BTN_Y = 0x1000, 0x2000, 0x4000, 0x8000
 TRIG_LT, TRIG_RT = 0x10000, 0x20000      # virtual bits for the analog triggers
 TRIGGER_THRESHOLD = 40                    # 0..255; ignore a resting trigger
 
-# servo: (control that moves it up, control that moves it down, name)
-CONTROLS = {
-    1: (DPAD_RIGHT, DPAD_LEFT, "gripper claw"),
-    2: (DPAD_UP, DPAD_DOWN, "probe"),
-    3: (BTN_Y, BTN_A, "shoulder"),
-    4: (BTN_B, BTN_X, "shoulder"),
-    5: (TRIG_RT, TRIG_LT, "claw rotation"),
+NAMES = {1: "gripper claw", 2: "probe", 3: "shoulder", 4: "shoulder", 5: "claw rotation"}
+SERVOS = sorted(NAMES)
+# control: {servo: direction}. +1 = angle up, -1 = angle down.
+BINDINGS = {
+    DPAD_RIGHT: {1: +1}, DPAD_LEFT: {1: -1},
+    DPAD_UP:    {2: +1}, DPAD_DOWN: {2: -1},
+    BTN_Y: {3: +1, 4: +1}, BTN_X: {3: -1, 4: -1},   # shoulders, same direction
+    BTN_A: {3: +1, 4: -1}, BTN_B: {3: -1, 4: +1},   # shoulders, opposite directions
+    TRIG_RT: {5: +1}, TRIG_LT: {5: -1},
 }
 POWER_ORDER = (3, 4, 1, 2, 5)
 
@@ -108,6 +118,8 @@ class Board:
     def __init__(self, port, dry):
         self.ser = None
         self.buf = ""
+        self.on_plot = None              # callback(mv, digital) for PLOT lines
+        self.lock = threading.Lock()
         if dry:
             return
         self.ser = serial.Serial()
@@ -119,15 +131,26 @@ class Board:
     def send(self, line):
         print(f"  > {line}")
         if self.ser:
-            self.ser.write((line + "\n").encode())
+            with self.lock:
+                self.ser.write((line + "\n").encode())
 
     def lines(self):
-        """Complete reply lines received so far."""
+        """Complete reply lines received so far. IR plot samples go to on_plot."""
         if not self.ser:
             return []
-        self.buf += self.ser.read(4096).decode(errors="replace")
-        *done, self.buf = self.buf.split("\n")
-        return [l.strip() for l in done if l.strip()]
+        with self.lock:
+            self.buf += self.ser.read(4096).decode(errors="replace")
+            *done, self.buf = self.buf.split("\n")
+        out = []
+        for l in done:
+            l = l.strip()
+            m = PLOT_LINE.match(l)
+            if m:                        # "AO_mV:1234,DO_x1000:1000,Min:0,Max:3300"
+                if self.on_plot:
+                    self.on_plot(int(m.group(1)), int(m.group(2)) > 0)
+            elif l:
+                out.append(l)
+        return out
 
     def ask(self, line, wait=0.6):
         self.send(line)
@@ -138,6 +161,82 @@ class Board:
         for l in out:
             print(f"  < {l}")
         return out
+
+
+PLOT_LINE = re.compile(r"AO_mV:(\d+),DO_x1000:(\d+)")
+
+
+# ---------------------------------------------------------------- IR graph window
+class IrGraph:
+    """Live graph of the IR analog voltage (blue) and digital output (orange)."""
+    SPAN_S = 15.0                        # seconds of history on screen
+    MAX_MV = 3300
+
+    def __init__(self, stop):
+        import tkinter as tk
+        self.tk, self.stop = tk, stop
+        self.samples = collections.deque()          # (time, mv, digital)
+        self.root = tk.Tk()
+        self.root.title("IR sensor - Crank Arm Aligner")
+        self.root.configure(bg="#10161f")
+        self.label = tk.Label(self.root, text="waiting for IR data...", fg="#e6edf3", bg="#10161f",
+                              font=("Segoe UI", 13), anchor="w")
+        self.label.pack(fill="x", padx=12, pady=(10, 0))
+        self.canvas = tk.Canvas(self.root, width=820, height=320, bg="#10161f", highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True, padx=8, pady=8)
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+        self.lo = self.hi = None
+
+    def add(self, mv, digital):          # called from the control thread
+        self.samples.append((time.time(), mv, digital))
+
+    def close(self):
+        self.stop.set()
+        self.root.destroy()
+
+    def run(self):
+        self.redraw()
+        try:
+            self.root.mainloop()
+        except KeyboardInterrupt:
+            self.stop.set()
+
+    def redraw(self):
+        if self.stop.is_set():
+            self.root.destroy()
+            return
+        c, now = self.canvas, time.time()
+        while self.samples and now - self.samples[0][0] > self.SPAN_S:
+            self.samples.popleft()
+        pts = list(self.samples)
+        w, h = c.winfo_width(), c.winfo_height()
+        L, R, T, B = 56, w - 12, 10, h - 46          # plot area; digital band below it
+        c.delete("all")
+        for mv in range(0, self.MAX_MV + 1, 500):      # grid and mV labels
+            y = B - (B - T) * mv / self.MAX_MV
+            c.create_line(L, y, R, y, fill="#223040")
+            c.create_text(L - 6, y, text=str(mv), fill="#8b98a8", anchor="e", font=("Segoe UI", 8))
+        c.create_text(L - 6, B + 22, text="DO", fill="#8b98a8", anchor="e", font=("Segoe UI", 8))
+        for sec in range(0, int(self.SPAN_S) + 1, 5):  # time axis
+            x = R - (R - L) * sec / self.SPAN_S
+            c.create_text(x, h - 4, text=f"-{sec}s" if sec else "now", fill="#8b98a8", anchor="s",
+                          font=("Segoe UI", 8))
+        if len(pts) >= 2:
+            xy, band = [], []
+            for t, mv, dig in pts:
+                x = R - (R - L) * (now - t) / self.SPAN_S
+                xy += [x, B - (B - T) * min(mv, self.MAX_MV) / self.MAX_MV]
+                band.append((x, dig))
+            for (x0, d0), (x1, _) in zip(band, band[1:]):
+                if d0:                    # digital output active: object seen
+                    c.create_rectangle(x0, B + 12, x1, B + 32, fill="#f0883e", width=0)
+            c.create_rectangle(L, B + 12, R, B + 32, outline="#223040")
+            c.create_line(*xy, fill="#4cc2ff", width=2)
+            _, mv, dig = pts[-1]
+            mvs = [p[1] for p in pts]
+            self.label.config(text=f"IR {mv} mV    digital: {'OBJECT (LOW)' if dig else 'clear (HIGH)'}"
+                                   f"    last {self.SPAN_S:.0f} s: min {min(mvs)}  max {max(mvs)} mV")
+        self.root.after(50, self.redraw)
 
 
 def find_port():
@@ -185,11 +284,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", help="serial port (default: auto-detect the Glyph-C3)")
     ap.add_argument("--speed", type=float, default=5.0, help="deg/s while a control is held (default 5)")
+    ap.add_argument("--probe-speed", type=float, default=10.0, help="deg/s for the probe, S2 (default 10)")
     ap.add_argument("--range", nargs=3, type=float, action="append", metavar=("N", "LO", "HI"),
                     help="allowed angles for servo N (repeatable), e.g. --range 3 60 120")
+    ap.add_argument("--no-graph", action="store_true", help="don't open the IR graph window")
     ap.add_argument("--dry-run", action="store_true", help="no board: just print the commands")
     a = ap.parse_args()
 
+    speed = {n: a.speed for n in SERVOS}
+    speed[2] = a.probe_speed
     rng = dict(DEFAULT_RANGE)
     for n, lo, hi in a.range or []:
         if int(n) not in rng or lo > hi:
@@ -217,7 +320,7 @@ def main():
 
     ang = dict(START_ANGLES)
     ang.update(on)                       # a powered servo is wherever the board says it is
-    for n, (_, _, name) in CONTROLS.items():
+    for n, name in NAMES.items():
         lo, hi = rng[n]
         src = "board" if n in on else "start"
         print(f"  S{n} {name:<14} {ang[n]:6.1f} deg ({src}, {'powered' if n in on else 'limp'})  range {lo:g}..{hi:g}")
@@ -226,98 +329,141 @@ def main():
     if fw == "servotest":
         if limp:
             print("  Limp servos power up on their first move, directly at the angle shown above.")
-        board.ask(f"SPEED ALL {a.speed:g}")  # the board ramps each 0.5 deg step at the same rate
-    print("D-pad = S1/S2, Y/A = S3, B/X = S4, RT/LT = S5, BACK = stop/limp. Ctrl+C quits.")
+        for n in SERVOS:                 # the board ramps each step at the same rate
+            board.ask(f"SPEED {n} {speed[n]:g}", wait=0.2)
+    print("D-pad = S1/S2, Y/X = shoulders same way, A/B = shoulders opposite, RT/LT = S5,"
+          " BACK = stop/limp. Ctrl+C quits.")
 
     TICK = 0.1                           # each servo gets at most 10 commands per second
-    step = a.speed * TICK                # 0.5 deg per tick at 5 deg/s
-    blocked = {n: False for n in CONTROLS}   # set after an ERR until the control is released
-    last_ok = dict(ang)
-    pending_a = []                       # angle snapshots of "A" commands awaiting "OK"
-    prev = 0
-    try:
-        while True:
-            t0 = time.time()
-            b = read_buttons(xi, pad)
-            if b is None:
-                print("Controller disconnected; stopping.")
-                board.send("STOP")
-                break
-            pressed = b & ~prev
+    stop = threading.Event()
 
-            if pressed & BTN_BACK:
-                board.send("STOP" if fw == "servotest" else "OFF")
-                if fw == "servotest":
-                    board.send("DETACH ALL")
-            if pressed & BTN_START:
-                if fw == "armik":
-                    for i, n in enumerate(POWER_ORDER):
-                        if i:
-                            time.sleep(0.6)  # same gap the firmware uses between servos
-                        board.send(f"ON {n}")
+    def control_loop():
+        blocked = {n: False for n in SERVOS} # set after an ERR until its controls are released
+        last_ok = dict(ang)
+        pending_a = []                       # angle snapshots of "A" commands awaiting "OK"
+        prev = 0
+        try:
+            while not stop.is_set():
+                t0 = time.time()
+                b = read_buttons(xi, pad)
+                if b is None:
+                    print("Controller disconnected; stopping.")
+                    board.send("STOP")
+                    break
+                pressed = b & ~prev
+
+                if pressed & BTN_BACK:
+                    board.send("STOP" if fw == "servotest" else "OFF")
+                    if fw == "servotest":
+                        board.send("DETACH ALL")
+                if pressed & BTN_START:
+                    if fw == "armik":
+                        for i, n in enumerate(POWER_ORDER):
+                            if i:
+                                time.sleep(0.6)  # same gap the firmware uses between servos
+                            board.send(f"ON {n}")
+                    else:
+                        print("  START does nothing on this firmware: a servo powers up on its first move.")
+
+                # Net direction per servo from every control held (opposing ones cancel).
+                held = [c for c in BINDINGS if b & c]
+                net = {n: 0 for n in SERVOS}
+                for c in held:
+                    for n, d in BINDINGS[c].items():
+                        net[n] += d
+                for n in SERVOS:
+                    net[n] = max(-1, min(1, net[n]))
+                    if not any(n in BINDINGS[c] for c in held):
+                        blocked[n] = False   # released: an earlier refusal no longer applies
+
+                def fits(n):
+                    """Can servo n take its full step without leaving its range?"""
+                    if net[n] == 0:
+                        return True
+                    lo, hi = rng[n]
+                    lo, hi = min(lo, ang[n]), max(hi, ang[n])   # never push further out of range
+                    return lo <= ang[n] + net[n] * speed[n] * TICK <= hi
+
+                # A control moves only if all of its servos can step, so the coupled
+                # shoulders never drift apart when one of them reaches a limit.
+                go = set()
+                for c in held:
+                    group = BINDINGS[c]
+                    if all(net[n] != 0 and not blocked[n] and fits(n) for n in group):
+                        go.update(group)
+                moved = []
+                for n in SERVOS:
+                    if n in go:
+                        ang[n] = round(ang[n] + net[n] * speed[n] * TICK, 2)
+                        moved.append(n)
+                if fw == "armik" and len(moved) > 1:
+                    # The arm firmware replaces a move in progress with each new command,
+                    # so several servos at once go out as one command for all five.
+                    board.send("A " + " ".join(f"{ang[n]:.1f}" for n in SERVOS))
+                    pending_a.append(dict(ang))
                 else:
-                    print("  START does nothing on this firmware: a servo powers up on its first move.")
+                    for n in moved:          # servo test firmware moves each servo on its own
+                        if n in limp:
+                            # Left alone, this firmware would power a limp servo at the
+                            # last angle it remembers (90 after a reset). A raw pulse
+                            # powers it exactly at the start angle instead.
+                            lo_us, hi_us, trim = limp[n]
+                            start = last_ok[n]
+                            us = round(lo_us + (hi_us - lo_us) * (start + trim) / 180)
+                            reply = board.ask(f"P {n} {us}", wait=0.3)
+                            if a.dry_run or any(l.startswith(f"OK S{n} raw") for l in reply):
+                                del limp[n]
+                            else:            # not powered: don't send S, or it would snap
+                                print(f"  S{n} didn't power up; try again.")
+                                ang[n] = start
+                                blocked[n] = True
+                                continue
+                        board.send(f"S {n} {ang[n]:.1f}")
 
-            moved = []
-            for n, (up, down, _) in CONTROLS.items():
-                d = (1 if b & up else 0) - (1 if b & down else 0)
-                if d == 0:
-                    blocked[n] = False
-                    continue
-                if blocked[n]:
-                    continue
-                lo, hi = rng[n]
-                lo, hi = min(lo, ang[n]), max(hi, ang[n])   # never push further out of range
-                new = max(lo, min(hi, ang[n] + d * step))
-                if abs(new - ang[n]) < 1e-6:
-                    continue             # at the limit
-                ang[n] = new
-                moved.append(n)
-            if fw == "armik" and len(moved) > 1:
-                # The arm firmware replaces a move in progress with each new command,
-                # so several servos at once go out as one command for all five.
-                board.send("A " + " ".join(f"{ang[n]:.1f}" for n in sorted(CONTROLS)))
-                pending_a.append(dict(ang))
-            else:
-                for n in moved:          # servo test firmware moves each servo on its own
-                    if n in limp:
-                        # Left alone, this firmware would power a limp servo at the
-                        # last angle it remembers (90 after a reset). A raw pulse
-                        # powers it exactly at the start angle instead.
-                        lo_us, hi_us, trim = limp[n]
-                        start = last_ok[n]
-                        us = round(lo_us + (hi_us - lo_us) * (start + trim) / 180)
-                        reply = board.ask(f"P {n} {us}", wait=0.3)
-                        if a.dry_run or any(l.startswith(f"OK S{n} raw") for l in reply):
-                            del limp[n]
-                        else:            # not powered: don't send S, or it would snap
-                            print(f"  S{n} didn't power up; try again.")
-                            ang[n] = start
+                for l in board.lines():
+                    print(f"  < {l}")
+                    m = re.match(r"OK S([1-5]) -> (-?[\d.]+)", l)
+                    if m:
+                        last_ok[int(m.group(1))] = float(m.group(2))
+                    elif l == "OK" and pending_a:
+                        last_ok = pending_a.pop(0)   # reply to an "A" command
+                    elif l.startswith("OK angles set"):
+                        last_ok = dict(ang)  # arm firmware with servos off: it just took the angles
+                        pending_a.clear()
+                    elif l.startswith("ERR"):
+                        pending_a.clear()
+                        for n in SERVOS:     # roll back to the last accepted angles and pause
+                            ang[n] = last_ok[n]
                             blocked[n] = True
-                            continue
-                    board.send(f"S {n} {ang[n]:.1f}")
 
-            for l in board.lines():
-                print(f"  < {l}")
-                m = re.match(r"OK S([1-5]) -> (-?[\d.]+)", l)
-                if m:
-                    last_ok[int(m.group(1))] = float(m.group(2))
-                elif l == "OK" and pending_a:
-                    last_ok = pending_a.pop(0)   # reply to an "A" command
-                elif l.startswith("OK angles set"):
-                    last_ok = dict(ang)  # arm firmware with servos off: it just took the angles
-                    pending_a.clear()
-                elif l.startswith("ERR"):
-                    pending_a.clear()
-                    for n in CONTROLS:   # roll back to the last accepted angles and pause
-                        ang[n] = last_ok[n]
-                        blocked[n] = True
+                prev = b
+                time.sleep(max(0.0, TICK - (time.time() - t0)))
+        finally:
+            stop.set()
 
-            prev = b
-            time.sleep(max(0.0, TICK - (time.time() - t0)))
+    graph = None
+    if fw == "servotest" and not a.no_graph:
+        try:
+            graph = IrGraph(stop)
+        except Exception as e:           # no display: carry on without the graph
+            print(f"  IR graph unavailable ({e}); continuing without it.")
+    try:
+        if graph:
+            board.on_plot = graph.add
+            board.send("PLOT 50")        # IR sample every 50 ms on serial
+            worker = threading.Thread(target=control_loop, daemon=True)
+            worker.start()
+            graph.run()                  # until the window is closed or Ctrl+C
+            stop.set()
+            worker.join(timeout=2)
+        else:
+            control_loop()
     except KeyboardInterrupt:
-        print("\nQuit. Servos stay where they are.")
+        stop.set()
     finally:
+        print("\nQuit. Servos stay where they are.")
+        if graph:
+            board.send("PLOT OFF")
         for n, v in old_speed.items():   # give the board its own speeds back
             board.send(f"SPEED {n} {v:g}")
 

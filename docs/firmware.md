@@ -176,11 +176,15 @@ Copy these lines into a spreadsheet or script to find the sheet edges. The IR re
 | Control | Header | Joint |
 |---|---|---|
 | D-pad right / left | S1 | Gripper claw |
-| D-pad up / down | S2 | Probe |
-| Y / A | S3 | Shoulder |
-| B / X | S4 | Shoulder |
+| D-pad up / down | S2 | Probe (10 °/s) |
+| Y / X | S3 + S4 | Both shoulders together, same direction (angles up / down) |
+| A / B | S3 + S4 | Both shoulders in opposite directions (S3 up, S4 down / S3 down, S4 up) |
 | RT / LT | S5 | Claw rotation |
 | BACK | all | Stop and go limp |
+
+A shoulder button moves only when both shoulders can take the step, so the pair stays matched at a limit.
+
+While it runs, a window plots the IR sensor live: the analog voltage on IO3 in mV and the digital output on IO5, over the last 15 seconds, with the current reading and the min/max. The samples come over the same serial link (`PLOT 50`), so no Wi-Fi is needed. Close the window to quit; `--no-graph` runs without it.
 
 ```powershell
 python -m pip install pyserial
@@ -191,7 +195,7 @@ Close the Arduino Serial Monitor first, since only one program can hold the port
 
 | Behaviour | Detail |
 |---|---|
-| Slow, even motion | 5 °/s by default (`--speed`), sent as 0.5° `S n deg` steps. The board's servo speed is set to match while the script runs and restored on exit |
+| Slow, even motion | 5 °/s by default (`--speed`), the probe 10 °/s (`--probe-speed`), sent as small `S n deg` steps ten times a second. The board's servo speed is set to match while the script runs and restored on exit |
 | Starts where the arm is | At launch it reads `STATUS` (or `WHERE`) and continues from each powered servo's current angle. Nothing moves until a control is pressed |
 | Start pose | Servos that are still limp power up directly at the start pose, S1 10°, S2 36°, S3 89°, S4 90°, S5 90° (`START_ANGLES` in the script) |
 | Angle limits | Never below 5°; shoulders held to 45–135°. Change one with `--range n lo hi` |
